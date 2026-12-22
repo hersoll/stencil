@@ -1,7 +1,12 @@
 # Backend
 - [ ] Problem spacing is sometimes not respected at bottom when another problem set is below
+- [ ] API for getting problem counts 
+- [ ] API for rendering PDF with specified problem count
 
 # Frontend
+- [ ] Add popover-hint tooltips
+- [ ] Display and edit problem counts
+- [ ] Display problems depending on absolute/relative difficulty
 
 # New problems
 ## Order of operations
