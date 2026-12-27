@@ -18,6 +18,7 @@ use std::{
 use types::{
     difficulty::{AbsoluteDifficulty, RelativeDifficulty},
     errors::ApiError::{self, BadRequest},
+    problems::Problem,
 };
 
 /// Standard deviation for the difficulty distribution.
@@ -29,6 +30,51 @@ const NORMAL_DISTRIBUTION_STDEV: f64 = 2.6;
 /// Currently eyeballed to make a function that "looks good".
 const NORMAL_DISTRIBUTION_MEAN: f64 = 4.9;
 
+/// The amount of each problem that is expected to be generated after the picker has run.
+struct ProblemCount {
+    problem_id: i32,
+    count: u8,
+}
+
+impl From<&ProblemForSelection> for ProblemCount {
+    fn from(value: &ProblemForSelection) -> Self {
+        Self {
+            problem_id: value.problem_id,
+            count: 0,
+        }
+    }
+}
+
+struct TopicCount {
+    topic_id: i32,
+    problem_counts: Vec<ProblemCount>,
+}
+
+/// This is the struct representing the information sent to the frontend, which lets the frontend
+/// edit this data and return a [`ProblemDistribution`] of its own
+struct ProblemDistribution(Vec<TopicCount>);
+
+impl From<&Vec<ProblemForSelection>> for ProblemDistribution {
+    fn from(problems: &Vec<ProblemForSelection>) -> Self {
+        let mut topics: HashMap<i32, Vec<ProblemCount>> = HashMap::new();
+        for problem in problems {
+            topics
+                .entry(problem.topic_id)
+                .and_modify(|v| v.push(ProblemCount::from(problem)))
+                .or_insert(vec![ProblemCount::from(problem)]);
+        }
+        Self(
+            topics
+                .into_iter()
+                .map(|(k, v)| TopicCount {
+                    topic_id: k,
+                    problem_counts: v,
+                })
+                .collect(),
+        )
+    }
+}
+
 /// Helper struct for easier data grouping
 struct ProblemForSelection {
     problem_id: i32,
@@ -36,7 +82,7 @@ struct ProblemForSelection {
     absolute_difficulty: AbsoluteDifficulty,
     relative_difficulty: RelativeDifficulty,
     /// How many times the problem will occur in the set (determined by [`get_count_per_problem()`])
-    occurrences: u8,
+    count: u8,
 }
 
 impl ProblemForSelection {
@@ -46,20 +92,53 @@ impl ProblemForSelection {
             topic_id: problem.topic_id,
             absolute_difficulty: problem.absolute_difficulty,
             relative_difficulty: problem.relative_difficulty,
-            occurrences: 0,
+            count: 0,
         }
     }
 }
 
-/// Finds out which problems should be used in the set
-///
-/// Generates a `Vec` of length `n` with the order and id of every problem in the set.
-pub fn select_problems(
+// /// Finds out which problems should be used in the set
+// ///
+// /// Generates a `Vec` of length `n` with the order and id of every problem in the set.
+// pub fn select_problems(
+//     number_of_problems: u8,
+//     problems: &[ProblemIdsAndDifficulties],
+//     min_difficulty: AbsoluteDifficulty,
+//     max_difficulty: AbsoluteDifficulty,
+// ) -> Result<Vec<i32>, ApiError> {
+//     if problems.is_empty() {
+//         tracing::error!("Problem set is empty");
+//         return Err(BadRequest(String::from(
+//             "Problem set contains no valid problems",
+//         )));
+//     }
+//
+//     // Re-structure the data into [`ProblemForSelection`] to include `occurrences`
+//     let mut problems: Vec<ProblemForSelection> = problems
+//         .iter()
+//         .map(ProblemForSelection::from_problem)
+//         .collect();
+//
+//     distribute_problems(
+//         number_of_problems,
+//         &mut problems,
+//         min_difficulty,
+//         max_difficulty,
+//     );
+//
+//     // We now know precisely how many of each problem should be included in the set.
+//     // The only thing left to do is order them in a thoughtful way!
+//     Ok(order_problems(problems))
+// }
+
+/// Distribute problems according to a difficulty curve determined by the
+/// `difficulty_distribution_function`.
+pub fn distribute_problems(
     number_of_problems: u8,
     problems: &[ProblemIdsAndDifficulties],
     min_difficulty: AbsoluteDifficulty,
     max_difficulty: AbsoluteDifficulty,
-) -> Result<Vec<i32>, ApiError> {
+) -> Result<ProblemDistribution, ApiError> {
     if problems.is_empty() {
         tracing::error!("Problem set is empty");
         return Err(BadRequest(String::from(
@@ -73,26 +152,6 @@ pub fn select_problems(
         .map(ProblemForSelection::from_problem)
         .collect();
 
-    distribute_problems(
-        number_of_problems,
-        &mut problems,
-        min_difficulty,
-        max_difficulty,
-    );
-
-    // We now know precisely how many of each problem should be included in the set.
-    // The only thing left to do is order them in a thoughtful way!
-    Ok(order_problems(problems))
-}
-
-/// Distribute problems according to a difficulty curve determined by the
-/// `difficulty_distribution_function`.
-fn distribute_problems(
-    number_of_problems: u8,
-    problems: &mut [ProblemForSelection],
-    min_difficulty: AbsoluteDifficulty,
-    max_difficulty: AbsoluteDifficulty,
-) {
     // To know how to distribute our problems (and most importantly, how many of each),
     // we need to know which difficulties have at least one corresponding problem.
     //
@@ -100,7 +159,7 @@ fn distribute_problems(
     // we might calculate that Difficulty 4 should have three problems, but then there are no problems
     // to apply to that difficulty
     let absolute_difficulties_with_problems =
-        check_which_difficulties_have_problems(problems, min_difficulty, max_difficulty);
+        check_which_difficulties_have_problems(&problems, min_difficulty, max_difficulty);
 
     let desired_problem_count_per_absolute_difficulty = get_problem_count_per_difficulty(
         &absolute_difficulties_with_problems,
@@ -168,6 +227,8 @@ fn distribute_problems(
             count,
         )
     });
+
+    Ok(ProblemDistribution::from(&problems))
 }
 
 /// Returns a `Vec` of every `AbsoluteDifficulty` in the range that has at least one problem.
@@ -254,7 +315,7 @@ fn set_count_per_problem_for_difficulty(
         .iter()
         .for_each(|p| *problems_per_topic.entry(p.topic_id).or_default() += 1);
 
-    // Start by assigning occurences so each problem gets at least one occurrence (IF IT FITS)
+    // Start by assigning count so each problem gets at least one occurrence (IF IT FITS)
     // This is ensured by simply using the problems_per_topic map.
     // NOTE: This hinges on the fact that `occurrences_per_topic` splits occurrences evenly as a baseline
     let mut occurrences_per_topic: Vec<(i32, u8)> = problems_per_topic.into_iter().collect();
@@ -321,7 +382,7 @@ fn occurrences_within_topic(
     problems: &mut [&mut ProblemForSelection],
     number_of_occurrences: usize,
 ) {
-    // In the spirit of Marxism we start by dividing as many occurences evenly between them as we can.
+    // In the spirit of Marxism we start by dividing as many count evenly between them as we can.
     let problem_count = problems.len();
     let minimum_occurrence_per_problem = (number_of_occurrences / problem_count) as u8;
     let number_left_to_distribute = (number_of_occurrences % problem_count) as u8;
@@ -332,10 +393,10 @@ fn occurrences_within_topic(
     // Here we start by simply tallying the difficulties
     let mut count_per_relative_difficulty: HashMap<RelativeDifficulty, u8> = HashMap::new();
     problems.iter_mut().for_each(|problem| {
-        problem.occurrences = minimum_occurrence_per_problem;
+        problem.count = minimum_occurrence_per_problem;
         *count_per_relative_difficulty
             .entry(problem.relative_difficulty)
-            .or_insert(0) += problem.occurrences;
+            .or_insert(0) += problem.count;
     });
 
     // Give to the needy
@@ -352,9 +413,9 @@ fn occurrences_within_topic(
         problems
             .iter_mut()
             .filter(|p| p.relative_difficulty == neediest_relative_difficulty)
-            .min_by_key(|p| p.occurrences)
+            .min_by_key(|p| p.count)
             .unwrap()
-            .occurrences += 1;
+            .count += 1;
 
         // Don't forget to let the bookkeeper know that we've incremented one problem
         *count_per_relative_difficulty
@@ -364,7 +425,19 @@ fn occurrences_within_topic(
 }
 
 /// Decides the order the problems will appear in, expressed as a `Vec` of `id`s.
-fn order_problems(problems: Vec<ProblemForSelection>) -> Vec<i32> {
+pub async fn order_problems(problems: &ProblemDistribution) -> Result<Vec<i32>, ApiError> {
+    let topic_ids: Vec<i32> = problems
+        .0
+        .iter()
+        .map(|topic_count| topic_count.topic_id)
+        .collect();
+    let problems_from_db =
+        db::problems::get_topic_problems_with_difficulties_for_topics(&topic_ids).await?;
+    for topic in problems_from_db {
+
+        // TODO: Group data into ProblemForSelection (?)
+    }
+
     // Sort the problems by topic
     let mut problems_by_topic: HashMap<i32, Vec<ProblemForSelection>> = HashMap::new();
     for problem in problems {
@@ -429,7 +502,7 @@ fn order_problems_in_topic(
     > = BTreeMap::new();
 
     for problem in problems {
-        if problem.occurrences > 0 {
+        if problem.count > 0 {
             problems_per_relative_difficulty
                 .entry(problem.relative_difficulty)
                 .or_default()
@@ -450,18 +523,18 @@ fn order_problems_in_topic(
     let mut order: Vec<(i32, AbsoluteDifficulty)> = Vec::new();
     let mut rng = rand::rng();
     for problems in problems_per_relative_difficulty.values_mut() {
-        while problems.iter().any(|p| p.occurrences > 0) {
+        while problems.iter().any(|p| p.count > 0) {
             let candidates: Vec<usize> = problems
                 .iter()
                 .enumerate()
-                .filter_map(|(i, p)| (p.occurrences > 0).then_some(i))
+                .filter_map(|(i, p)| (p.count > 0).then_some(i))
                 .collect();
 
             let idx = *candidates.choose(&mut rng).unwrap();
 
             let problem = &mut problems[idx];
             order.push((problem.problem_id, problem.absolute_difficulty));
-            problem.occurrences -= 1;
+            problem.count -= 1;
         }
     }
 
@@ -530,7 +603,7 @@ mod tests {
             topic_id: 0,
             absolute_difficulty: AbsoluteDifficulty::from_num(absolute_difficulty),
             relative_difficulty: RelativeDifficulty::from_num(relative_difficulty),
-            occurrences: 0,
+            count: 0,
         }
     }
 

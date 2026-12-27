@@ -22,7 +22,7 @@ pub enum RegistryError {
     RegistryMutexIsPoisoned { registry: String },
 }
 
-/// A map between a `Problem's` id in the DB and a [`SplitProblemEntry`] struct.
+/// A map between a `Problem's` id in the DB and a [`ProblemEntry`] struct.
 ///
 /// The `ProblemEntry` contains all the information about the problem, like questions for each
 /// language, its difficulty, etc.
