@@ -1,6 +1,6 @@
 # Changelog
 
-## [1.1.4] - TBD
+## [1.1.4] - 2026-12-27
 
 ### Added
 - Harder problems about multiple changes
