@@ -26,6 +26,7 @@ pub fn create_router() -> Router {
         .route("/releases", get(api::public::get_releases))
         .route("/releases/latest", get(api::public::get_latest_tag))
         .route("/translations/{lang}", get(api::public::get_translations))
+        .route("/problems/count", post(api::public::get_problem_counts))
         .route("/{lang}/course", get(api::public::get_course_list))
         .route(
             "/{lang}/course/{course}",
@@ -201,7 +202,3 @@ pub fn create_router() -> Router {
                 .on_eos(DefaultOnEos::new().level(Level::TRACE)),
         )
 }
-
-//2026-07-13T15:03:51.542933Z  INFO http{method=POST uri=/pdf}:build_pdf{num_sets=2}: stencil::pdf_generation: PDF build complete.
-//│                             │    │                                                │
-//timestamp (RFC3339, micros)  level span context (nested, with fields)          target       message

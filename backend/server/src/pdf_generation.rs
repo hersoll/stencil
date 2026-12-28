@@ -11,7 +11,10 @@ use tokio::{fs, process::Command};
 use tracing::{debug, info};
 use types::{
     errors::ApiError,
-    pdf::{DocumentOptions, PDFRequest, ProblemSetSpec, QuestionSetFormattingOptions},
+    pdf::{
+        DocumentOptions, PDFRequest, ProblemCount, ProblemSetSpec, QuestionSetFormattingOptions,
+        TopicCount,
+    },
     problems::Problem,
 };
 use typst_writer::typst_file_builder::TypstFileBuilder;
@@ -26,10 +29,13 @@ struct PDFResponse {
 /// Generates a proof-of-concept PDF without any attributes
 pub async fn generate_example_pdf() -> Response {
     let mut sets = ProblemSetSpec::new();
-    sets.problem_options.topics.push(1);
-    sets.problem_options.topics.push(2);
-    sets.problem_options.topics.push(3);
-    sets.problem_options.topics.push(4);
+    sets.problem_distribution.0.push(TopicCount {
+        topic_id: 1,
+        problem_counts: vec![ProblemCount {
+            problem_id: 1,
+            count: 10,
+        }],
+    });
     let options = DocumentOptions::default();
     let req = PDFRequest {
         sets: vec![sets.clone(), sets],
@@ -104,9 +110,11 @@ async fn build_pdf(req: PDFRequest) -> Result<PDFResponse, ApiError> {
     // Convert each incoming "set" (http-set) to actual problems
     for (i, set) in sets.into_iter().enumerate() {
         debug!(set_index = i, "Processing problem set");
-        let problem_set =
-            problems::generator::generate_problem_set(set.problem_options, document_options.lang)
-                .await?;
+        let problem_set = problems::generator::generate_problem_set(
+            set.problem_distribution,
+            document_options.lang,
+        )
+        .await?;
         problem_sets.push(problem_set);
         debug!(set_index = i, "Generated every problem for set");
     }

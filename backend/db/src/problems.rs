@@ -373,16 +373,14 @@ pub async fn get_topic_problems_with_difficulties_for_topics(
     Ok(map)
 }
 
-/// Get problems from topics for PDF generation.
+/// Get problems from topics for a problem set in frontend.
 ///
 /// Similar to [`get_topic_problems()`] except it:
 /// - Takes multiple `topic_ids`
-/// - Allows for exclusions
 /// - Filter out all problems not in the desired difficulty range
 #[allow(clippy::cast_sign_loss)]
-pub async fn get_valid_problems_from_pdf_request(
+pub async fn get_valid_problems_from_problem_count_request(
     topic_ids: Vec<i32>,
-    exclusions: Vec<i32>,
     allowed_difficulties: Vec<AbsoluteDifficulty>,
 ) -> Result<Vec<ProblemIdsAndDifficulties>> {
     // In prod we only want the public rows,
@@ -400,11 +398,9 @@ pub async fn get_valid_problems_from_pdf_request(
         FROM problems p
         JOIN topic_problems tp ON p.id = tp.problem_id
         WHERE tp.topic_id = ANY($1)
-          AND NOT p.id = ANY($2)
-          AND tp.absolute_difficulty = ANY($3)
-          AND (NOT $4::bool OR p.public)"#,
+          AND tp.absolute_difficulty = ANY($2)
+          AND (NOT $3::bool OR p.public)"#,
         &topic_ids,
-        &exclusions,
         &allowed_difficulty_numbers,
         production_mode,
     )

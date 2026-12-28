@@ -1,6 +1,10 @@
-use std::fmt::Display;
+use std::{collections::HashMap, fmt::Display};
 
-use crate::{colors::HexColor, difficulty::DifficultyCategory, lang::Language};
+use crate::{
+    colors::HexColor,
+    difficulty::{AbsoluteDifficulty, DifficultyCategory, RelativeDifficulty},
+    lang::Language,
+};
 use serde::{Deserialize, Deserializer, Serialize};
 
 // QuestionSetFormattingOptions::default()
@@ -213,12 +217,59 @@ impl Default for DocumentOptions {
     }
 }
 
+/// The amount of each problem that is expected to be generated after the picker has run.
+#[derive(Debug, Serialize, Deserialize, Copy, Clone)]
+pub struct ProblemCount {
+    pub problem_id: i32,
+    pub count: u8,
+}
+
+impl From<&ProblemForSelection> for ProblemCount {
+    fn from(value: &ProblemForSelection) -> Self {
+        Self {
+            problem_id: value.problem_id,
+            count: 0,
+        }
+    }
+}
+
+#[derive(Debug, Serialize, Deserialize, Clone)]
+pub struct TopicCount {
+    pub topic_id: i32,
+    pub problem_counts: Vec<ProblemCount>,
+}
+
+/// This is the struct representing the information sent to the frontend, which lets the frontend
+/// edit this data and return a [`ProblemDistribution`] of its own
+#[derive(Debug, Default, Serialize, Deserialize, Clone)]
+pub struct ProblemDistribution(pub Vec<TopicCount>);
+
+impl From<&Vec<ProblemForSelection>> for ProblemDistribution {
+    fn from(problems: &Vec<ProblemForSelection>) -> Self {
+        let mut topics: HashMap<i32, Vec<ProblemCount>> = HashMap::new();
+        for problem in problems {
+            topics
+                .entry(problem.topic_id)
+                .and_modify(|v| v.push(ProblemCount::from(problem)))
+                .or_insert(vec![ProblemCount::from(problem)]);
+        }
+        Self(
+            topics
+                .into_iter()
+                .map(|(k, v)| TopicCount {
+                    topic_id: k,
+                    problem_counts: v,
+                })
+                .collect(),
+        )
+    }
+}
 /// Information about what to include in the problem set
 ///
 /// Should be included in the HTTP request in the form of a Vec<ProblemSetSpec>
 #[derive(Debug, Serialize, Deserialize, Clone, Default)]
 pub struct ProblemSetSpec {
-    pub problem_options: ProblemOptions,
+    pub problem_distribution: ProblemDistribution,
     /// Typst rendering options
     #[serde(default)]
     pub formatting_options: QuestionSetFormattingOptions,
@@ -228,10 +279,20 @@ impl ProblemSetSpec {
     /// Mostly used for the /pdf/example endpoint
     pub fn new() -> ProblemSetSpec {
         ProblemSetSpec {
-            problem_options: ProblemOptions::default(),
+            problem_distribution: ProblemDistribution::default(),
             formatting_options: QuestionSetFormattingOptions::default(),
         }
     }
+}
+
+/// Helper struct for easier data grouping
+pub struct ProblemForSelection {
+    pub problem_id: i32,
+    pub topic_id: i32,
+    pub absolute_difficulty: AbsoluteDifficulty,
+    pub relative_difficulty: RelativeDifficulty,
+    /// How many times the problem will occur in the set (determined by [`get_count_per_problem()`])
+    pub count: u8,
 }
 
 /// What the HTTP request is deserialized into

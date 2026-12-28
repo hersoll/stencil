@@ -18,7 +18,7 @@ use std::{
 use types::{
     difficulty::{AbsoluteDifficulty, RelativeDifficulty},
     errors::ApiError::{self, BadRequest},
-    problems::Problem,
+    pdf::{ProblemDistribution, ProblemForSelection},
 };
 
 /// Standard deviation for the difficulty distribution.
@@ -29,73 +29,6 @@ const NORMAL_DISTRIBUTION_STDEV: f64 = 2.6;
 ///
 /// Currently eyeballed to make a function that "looks good".
 const NORMAL_DISTRIBUTION_MEAN: f64 = 4.9;
-
-/// The amount of each problem that is expected to be generated after the picker has run.
-struct ProblemCount {
-    problem_id: i32,
-    count: u8,
-}
-
-impl From<&ProblemForSelection> for ProblemCount {
-    fn from(value: &ProblemForSelection) -> Self {
-        Self {
-            problem_id: value.problem_id,
-            count: 0,
-        }
-    }
-}
-
-struct TopicCount {
-    topic_id: i32,
-    problem_counts: Vec<ProblemCount>,
-}
-
-/// This is the struct representing the information sent to the frontend, which lets the frontend
-/// edit this data and return a [`ProblemDistribution`] of its own
-struct ProblemDistribution(Vec<TopicCount>);
-
-impl From<&Vec<ProblemForSelection>> for ProblemDistribution {
-    fn from(problems: &Vec<ProblemForSelection>) -> Self {
-        let mut topics: HashMap<i32, Vec<ProblemCount>> = HashMap::new();
-        for problem in problems {
-            topics
-                .entry(problem.topic_id)
-                .and_modify(|v| v.push(ProblemCount::from(problem)))
-                .or_insert(vec![ProblemCount::from(problem)]);
-        }
-        Self(
-            topics
-                .into_iter()
-                .map(|(k, v)| TopicCount {
-                    topic_id: k,
-                    problem_counts: v,
-                })
-                .collect(),
-        )
-    }
-}
-
-/// Helper struct for easier data grouping
-struct ProblemForSelection {
-    problem_id: i32,
-    topic_id: i32,
-    absolute_difficulty: AbsoluteDifficulty,
-    relative_difficulty: RelativeDifficulty,
-    /// How many times the problem will occur in the set (determined by [`get_count_per_problem()`])
-    count: u8,
-}
-
-impl ProblemForSelection {
-    fn from_problem(problem: &ProblemIdsAndDifficulties) -> Self {
-        Self {
-            problem_id: problem.problem_id,
-            topic_id: problem.topic_id,
-            absolute_difficulty: problem.absolute_difficulty,
-            relative_difficulty: problem.relative_difficulty,
-            count: 0,
-        }
-    }
-}
 
 // /// Finds out which problems should be used in the set
 // ///
@@ -149,7 +82,13 @@ pub fn distribute_problems(
     // Re-structure the data into [`ProblemForSelection`] to include `occurrences`
     let mut problems: Vec<ProblemForSelection> = problems
         .iter()
-        .map(ProblemForSelection::from_problem)
+        .map(|p| ProblemForSelection {
+            problem_id: p.problem_id,
+            topic_id: p.topic_id,
+            absolute_difficulty: p.absolute_difficulty,
+            relative_difficulty: p.relative_difficulty,
+            count: 0,
+        })
         .collect();
 
     // To know how to distribute our problems (and most importantly, how many of each),
@@ -425,7 +364,7 @@ fn occurrences_within_topic(
 }
 
 /// Decides the order the problems will appear in, expressed as a `Vec` of `id`s.
-pub async fn order_problems(problems: &ProblemDistribution) -> Result<Vec<i32>, ApiError> {
+pub async fn order_problems(problems: ProblemDistribution) -> Result<Vec<i32>, ApiError> {
     let topic_ids: Vec<i32> = problems
         .0
         .iter()
@@ -433,19 +372,44 @@ pub async fn order_problems(problems: &ProblemDistribution) -> Result<Vec<i32>, 
         .collect();
     let problems_from_db =
         db::problems::get_topic_problems_with_difficulties_for_topics(&topic_ids).await?;
-    for topic in problems_from_db {
 
-        // TODO: Group data into ProblemForSelection (?)
-    }
+    // Still sorted by topic
+    let problems_to_order = problems
+        .0
+        .into_iter()
+        .map(|topic| {
+            let topic_id = topic.topic_id;
+            let problem_data = problems_from_db.get(&topic_id).ok_or_else(|| {
+                ApiError::BadRequest(format!("Received incorrect topic ID {topic_id}"))
+            })?;
 
-    // Sort the problems by topic
-    let mut problems_by_topic: HashMap<i32, Vec<ProblemForSelection>> = HashMap::new();
-    for problem in problems {
-        problems_by_topic
-            .entry(problem.topic_id)
-            .or_default()
-            .push(problem);
-    }
+            let selections = topic
+                .problem_counts
+                .into_iter()
+                .map(|requested| {
+                    let problem = problem_data
+                        .iter()
+                        .find(|p| p.problem_id == requested.problem_id)
+                        .ok_or_else(|| {
+                            ApiError::BadRequest(format!(
+                                "No problem with ID {} in topic {topic_id}",
+                                requested.problem_id
+                            ))
+                        })?;
+
+                    Ok(ProblemForSelection {
+                        problem_id: problem.problem_id,
+                        topic_id,
+                        absolute_difficulty: problem.absolute_difficulty,
+                        relative_difficulty: problem.relative_difficulty,
+                        count: requested.count,
+                    })
+                })
+                .collect::<Result<Vec<_>, ApiError>>()?;
+
+            Ok((topic_id, selections))
+        })
+        .collect::<Result<HashMap<_, _>, ApiError>>()?;
 
     // To merge different topics properly, it's easier if we merge them by absolute difficulty.
     // Since the relative difficulty is topic-dependent, we can't use that as a metric when merging.
@@ -455,7 +419,7 @@ pub async fn order_problems(problems: &ProblemDistribution) -> Result<Vec<i32>, 
         AbsoluteDifficulty,
         Vec<Vec<i32>>,
     > = HashMap::new();
-    for (_, problem_vec) in problems_by_topic {
+    for (_, problem_vec) in problems_to_order {
         let topic_map = order_problems_in_topic(problem_vec);
         for (difficulty, order) in topic_map {
             ordered_problems_by_topic_and_absolute_difficulty
@@ -476,7 +440,7 @@ pub async fn order_problems(problems: &ProblemDistribution) -> Result<Vec<i32>, 
         .into_iter()
         .collect();
     orders_as_vec.sort_by_key(|(difficulty, _)| *difficulty);
-    orders_as_vec.into_iter().flat_map(|(_, vec)| vec).collect()
+    Ok(orders_as_vec.into_iter().flat_map(|(_, vec)| vec).collect())
 }
 
 /// Takes the problems one topic at a time and decides the order they should appear in

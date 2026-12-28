@@ -31,12 +31,6 @@ struct PDFRow {
 
 #[derive(Debug)]
 struct SetRow {
-    pub topics: Vec<Integer>,
-    pub exclusions: Vec<Integer>,
-    // Represented as min and max within their respective category
-    pub starting_difficulty: SmallInt,
-    pub ending_difficulty: SmallInt,
-    pub problem_count: SmallInt,
     pub columns: SmallInt,
     pub has_heading: bool,
     pub problem_spacing: Option<SmallInt>,
@@ -79,18 +73,7 @@ pub async fn log_pdf_and_get_id(request: PDFRequest, time_taken: MicroSeconds) -
         .into_iter()
         .enumerate()
         .map(|(i, set)| SetRow {
-            topics: set.problem_options.topics,
-            exclusions: set.problem_options.exclusions,
             columns: set.formatting_options.question_columns as SmallInt,
-            starting_difficulty: set
-                .problem_options
-                .starting_difficulty
-                .to_minimum_difficulty_num() as SmallInt,
-            ending_difficulty: set
-                .problem_options
-                .ending_difficulty
-                .to_maximum_difficulty_num() as SmallInt,
-            problem_count: set.problem_options.n as SmallInt,
             has_heading: set.formatting_options.heading.is_some(),
             order_index: i as Integer,
             pagebreak_after: set.formatting_options.pagebreak_after,
@@ -158,24 +141,14 @@ async fn log_set(set: &SetRow, pdf_id: i32) -> Result<()> {
     let pool = crate::get_pool();
     sqlx::query!(
         r#"INSERT INTO logs_problem_set (
-            topics,
-            exclusions,
-            starting_difficulty,
-            ending_difficulty,
-            problem_count,
             columns,
             has_heading,
             problem_spacing,
             pagebreak_after,
             order_index,
             pdf_id
-        ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11) 
+        ) VALUES ($1, $2, $3, $4, $5, $6) 
         "#,
-        &set.topics,
-        &set.exclusions,
-        set.starting_difficulty,
-        set.ending_difficulty,
-        set.problem_count,
         set.columns,
         set.has_heading,
         set.problem_spacing,

@@ -5,11 +5,10 @@ use registry::{RegistryError, get_problem_data};
 use std::collections::{HashMap, hash_map::Entry};
 use std::sync::{LazyLock, RwLock};
 use tracing::error;
+use types::pdf::ProblemDistribution;
 use types::{
-    difficulty::{AbsoluteDifficulty, DifficultyCategory},
     errors::ApiError,
     lang::Language,
-    pdf::ProblemOptions,
     problems::{Identifiers, Problem},
 };
 
@@ -28,26 +27,27 @@ pub static PROBLEM_NAME_TO_FUNCTION_MAP: LazyLock<RwLock<HashMap<String, Problem
 /// finds out which [`Difficulties`](DifficultyCategory) to choose and how many problems from each, and then
 /// generates those problems and returns them.
 pub async fn generate_problem_set(
-    options: ProblemOptions,
+    distribution: ProblemDistribution,
     lang: Language,
 ) -> Result<Vec<Problem>, ApiError> {
-    // Is of type {id: i32, absolute_difficulty, relative_difficulty}
-    let problems = db::problems::get_valid_problems_from_pdf_request(
-        options.topics,
-        options.exclusions,
-        DifficultyCategory::categories_to_absolute_difficulties(
-            &options.starting_difficulty,
-            &options.ending_difficulty,
-        ),
-    )
-    .await?;
+    // // Is of type {id: i32, absolute_difficulty, relative_difficulty}
+    // let problems = db::problems::get_valid_problems_from_pdf_request(
+    //     options.topics,
+    //     options.exclusions,
+    //     DifficultyCategory::categories_to_absolute_difficulties(
+    //         &options.starting_difficulty,
+    //         &options.ending_difficulty,
+    //     ),
+    // )
+    // .await?;
 
-    let problem_ids = picker::select_problems(
-        options.n,
-        &problems,
-        AbsoluteDifficulty::from_num(options.starting_difficulty.to_minimum_difficulty_num()),
-        AbsoluteDifficulty::from_num(options.ending_difficulty.to_maximum_difficulty_num()),
-    )?;
+    // let problem_ids = picker::select_problems(
+    //     options.n,
+    //     &problems,
+    //     AbsoluteDifficulty::from_num(options.starting_difficulty.to_minimum_difficulty_num()),
+    //     AbsoluteDifficulty::from_num(options.ending_difficulty.to_maximum_difficulty_num()),
+    // )?;
+    let problem_ids = picker::order_problems(distribution).await?;
 
     let problem_set = generate_problems(&problem_ids, lang)?;
     Ok(problem_set)
